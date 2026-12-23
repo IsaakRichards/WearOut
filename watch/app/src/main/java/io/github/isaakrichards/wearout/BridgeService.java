@@ -1,0 +1,309 @@
+package io.github.isaakrichards.wearout;
+
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothManager;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
+import android.graphics.drawable.Icon;
+import android.os.BatteryManager;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import org.json.JSONObject;
+
+/** Keeps the link alive and turns Amazfish messages into watch notifications. */
+public final class BridgeService extends Service implements BleUart.Listener {
+    static final String[] PERMISSIONS = {
+            Manifest.permission.BLUETOOTH_CONNECT,
+            Manifest.permission.BLUETOOTH_ADVERTISE,
+            Manifest.permission.POST_NOTIFICATIONS,
+    };
+
+    /** Amazfish recognises the watch by this prefix. Keep it under 29 bytes. */
+    private static final String BLUETOOTH_NAME = "Bangle.js Watch4";
+    private static final String NAME_PREFIX = "Bangle.js";
+
+    private static final String ACTION_ANSWER = "answer";
+    private static final String ACTION_REJECT = "reject";
+    private static final String CHANNEL_LINK = "link";
+    private static final String CHANNEL_MESSAGES = "messages";
+    private static final String CHANNEL_CALLS = "calls";
+    private static final String TAG_MESSAGE = "message";
+    private static final int ID_LINK = 1;
+    private static final int ID_CALL = 2;
+
+    /** Set while the service lives. Main thread only. */
+    static BridgeService instance;
+
+    String track = "";
+    boolean playing;
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private NotificationManager notifications;
+    private BleUart uart;
+    private int battery = -1;
+    private boolean charging;
+
+    static SharedPreferences prefs(Context context) {
+        return context.getSharedPreferences("bridge", MODE_PRIVATE);
+    }
+
+    static boolean isEnabled(Context context) {
+        return prefs(context).getBoolean("enabled", false);
+    }
+
+    static boolean hasPermissions(Context context) {
+        // Notifications may be refused: the link still works without them.
+        return granted(context, PERMISSIONS[0]) && granted(context, PERMISSIONS[1]);
+    }
+
+    private static boolean granted(Context context, String permission) {
+        return context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    static void start(Context context) {
+        if (!hasPermissions(context)) {
+            BridgeLog.add(context, "Bluetooth permission is missing");
+            return;
+        }
+        context.startForegroundService(new Intent(context, BridgeService.class));
+    }
+
+    boolean isConnected() {
+        return uart != null && uart.isReady();
+    }
+
+    void send(JSONObject message) {
+        if (uart != null) uart.send(BangleProtocol.encode(message));
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        instance = this;
+        notifications = getSystemService(NotificationManager.class);
+        createChannels();
+        BridgeLog.add(this, "Service created");
+        if (!hasPermissions(this)) {
+            stopSelf();
+            return;
+        }
+        startForeground(ID_LINK, linkNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+
+        uart = new BleUart(this, this);
+        IntentFilter filter = new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED);
+        filter.addAction(Intent.ACTION_BATTERY_CHANGED);
+        registerReceiver(systemEvents, filter, RECEIVER_NOT_EXPORTED);
+        startUart();
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        String action = intent == null ? null : intent.getAction();
+        if (ACTION_ANSWER.equals(action) || ACTION_REJECT.equals(action)) {
+            send(BangleProtocol.call(ACTION_ANSWER.equals(action)));
+            notifications.cancel(ID_CALL);
+        }
+        return START_STICKY;
+    }
+
+    @Override
+    public void onDestroy() {
+        BridgeLog.add(this, "Service stopped");
+        main.removeCallbacksAndMessages(null);
+        if (uart != null) {
+            unregisterReceiver(systemEvents);
+            uart.stop();
+            notifications.cancel(ID_CALL);
+            if (!isEnabled(this)) restoreName();
+        }
+        instance = null;
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    private void startUart() {
+        BluetoothAdapter adapter = adapter();
+        if (adapter != null && adapter.isEnabled() && applyName(adapter)) {
+            main.postDelayed(uart::start, 2000); // the rename is asynchronous
+        } else {
+            uart.start();
+        }
+    }
+
+    private BluetoothAdapter adapter() {
+        return getSystemService(BluetoothManager.class).getAdapter();
+    }
+
+    /** Returns true if the name had to change. */
+    @SuppressLint("MissingPermission")
+    private boolean applyName(BluetoothAdapter adapter) {
+        String current = adapter.getName();
+        if (current != null && current.startsWith(NAME_PREFIX)) return false;
+        prefs(this).edit().putString("original_name", current).apply();
+        BridgeLog.add(this, "Renaming Bluetooth to " + BLUETOOTH_NAME + ": " + adapter.setName(BLUETOOTH_NAME));
+        return true;
+    }
+
+    @SuppressLint("MissingPermission")
+    private void restoreName() {
+        String original = prefs(this).getString("original_name", null);
+        BluetoothAdapter adapter = adapter();
+        if (original != null && adapter != null && adapter.isEnabled()) adapter.setName(original);
+    }
+
+    private final BroadcastReceiver systemEvents = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (Intent.ACTION_BATTERY_CHANGED.equals(intent.getAction())) {
+                int scale = Math.max(1, intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100));
+                int level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, 0) * 100 / scale;
+                boolean plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
+                if (level == battery && plugged == charging) return;
+                battery = level;
+                charging = plugged;
+                send(BangleProtocol.battery(battery, charging));
+                return;
+            }
+            int state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR);
+            if (state == BluetoothAdapter.STATE_ON) {
+                BridgeLog.add(context, "Bluetooth on");
+                startUart();
+            } else if (state == BluetoothAdapter.STATE_TURNING_OFF) {
+                BridgeLog.add(context, "Bluetooth off");
+                main.removeCallbacksAndMessages(null);
+                uart.stop();
+            }
+        }
+    };
+
+    @Override
+    public void onReady(boolean ready) {
+        BridgeLog.add(this, ready ? "Amazfish connected" : "Amazfish disconnected");
+        if (ready) {
+            send(BangleProtocol.version("WearOut " + BuildInfo.version(this)));
+            if (battery >= 0) send(BangleProtocol.battery(battery, charging));
+        } else {
+            notifications.cancel(ID_CALL);
+            track = "";
+            playing = false;
+        }
+        notifications.notify(ID_LINK, linkNotification());
+    }
+
+    @Override
+    public void onLog(String text) {
+        BridgeLog.add(this, text);
+    }
+
+    @Override
+    public void onLine(String line) {
+        JSONObject message = BangleProtocol.parse(line);
+        if (message == null) return; // JavaScript meant for a real Bangle.js, such as setTime()
+        String type = message.optString("t");
+        BridgeLog.add(this, "Received " + type);
+        JSONObject reply = BangleProtocol.emptySyncReply(type);
+        if (reply != null) {
+            send(reply);
+            return;
+        }
+        switch (type) {
+            case "notify":
+                showMessage(message);
+                break;
+            case "notify-":
+                notifications.cancel(TAG_MESSAGE, message.optInt("id"));
+                break;
+            case "call":
+                if ("incoming".equals(message.optString("cmd"))) showCall(message);
+                else notifications.cancel(ID_CALL);
+                break;
+            case "musicinfo":
+                String artist = message.optString("artist");
+                String title = message.optString("track");
+                track = artist.isEmpty() ? title : title + "\n" + artist;
+                break;
+            case "musicstate":
+                playing = "play".equals(message.optString("state"));
+                break;
+            default:
+                break; // weather, calendar and alarms come in a later version
+        }
+    }
+
+    private void showMessage(JSONObject message) {
+        String title = message.optString("title");
+        String sender = message.optString("sender");
+        String body = message.optString("body");
+        notifications.notify(TAG_MESSAGE, message.optInt("id"),
+                new Notification.Builder(this, CHANNEL_MESSAGES)
+                        .setSmallIcon(R.drawable.ic_watch)
+                        .setContentTitle(title.isEmpty() ? sender : title)
+                        .setContentText(body)
+                        .setSubText(sender)
+                        .setStyle(new Notification.BigTextStyle().bigText(body))
+                        .setCategory(Notification.CATEGORY_MESSAGE)
+                        .setAutoCancel(true)
+                        .build());
+    }
+
+    private void showCall(JSONObject message) {
+        String name = message.optString("name");
+        if (name.isEmpty()) name = message.optString("number");
+        notifications.notify(ID_CALL, new Notification.Builder(this, CHANNEL_CALLS)
+                .setSmallIcon(R.drawable.ic_watch)
+                .setContentTitle(name.isEmpty() ? "Unknown caller" : name)
+                .setContentText("Incoming call")
+                .setCategory(Notification.CATEGORY_CALL)
+                .setOngoing(true)
+                .addAction(action("Answer on phone", ACTION_ANSWER))
+                .addAction(action("Reject", ACTION_REJECT))
+                .build());
+    }
+
+    private Notification.Action action(String label, String action) {
+        PendingIntent intent = PendingIntent.getForegroundService(this, 0,
+                new Intent(this, BridgeService.class).setAction(action), PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Action.Builder(
+                Icon.createWithResource(this, R.drawable.ic_watch), label, intent).build();
+    }
+
+    private Notification linkNotification() {
+        return new Notification.Builder(this, CHANNEL_LINK)
+                .setSmallIcon(R.drawable.ic_watch)
+                .setContentTitle(isConnected() ? "Connected to Amazfish" : "Waiting for Amazfish")
+                .setContentIntent(PendingIntent.getActivity(this, 0,
+                        new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE))
+                .setOngoing(true)
+                .build();
+    }
+
+    private void createChannels() {
+        notifications.createNotificationChannel(new NotificationChannel(
+                CHANNEL_LINK, "Link status", NotificationManager.IMPORTANCE_LOW));
+        NotificationChannel messages = new NotificationChannel(
+                CHANNEL_MESSAGES, "Phone notifications", NotificationManager.IMPORTANCE_HIGH);
+        messages.enableVibration(true);
+        notifications.createNotificationChannel(messages);
+        NotificationChannel calls = new NotificationChannel(
+                CHANNEL_CALLS, "Phone calls", NotificationManager.IMPORTANCE_HIGH);
+        calls.setVibrationPattern(new long[] {0, 700, 500, 700, 500, 700, 500, 700});
+        notifications.createNotificationChannel(calls);
+    }
+}

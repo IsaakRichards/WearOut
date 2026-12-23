@@ -1,0 +1,29 @@
+name: watch
+
+on:
+  push:
+    paths: ['watch/**', '.github/workflows/watch.yml']
+  pull_request:
+    paths: ['watch/**', '.github/workflows/watch.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: watch
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
+      - run: cp app/build/outputs/apk/debug/app-debug.apk wearout-watch.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wearout-watch
+          path: watch/wearout-watch.apk
