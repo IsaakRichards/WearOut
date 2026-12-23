@@ -31,7 +31,7 @@ public class ProtocolTest {
     }
 
     @Test
-    public void readsNotificationAfterConnectNoise() {
+    public void readsNotificationAfterConnectNoise() throws Exception {
         List<String> got = fromAmazfish(new LineAssembler(), "\u0003\u0010setTime(1);E.setTimeZone(-6);\n"
                 + "\u0010GB({\"t\":\"notify\",\"id\":7,\"title\":\"Zoë 👑\",\"body\":\"line1\\nline (2)\"})\n");
         assertEquals(2, got.size());
@@ -43,27 +43,27 @@ public class ProtocolTest {
     }
 
     @Test
-    public void ctrlCDropsHalfALine() {
+    public void ctrlCDropsHalfALine() throws Exception {
         List<String> got = fromAmazfish(new LineAssembler(), "GB({\"t\":\"no\u0003\u0010GB({\"t\":\"call\"})\n");
         assertEquals("call", BangleProtocol.parse(got.get(0)).getString("t"));
     }
 
     @Test
-    public void overlongLineIsDroppedAndRecovers() {
+    public void overlongLineIsDroppedAndRecovers() throws Exception {
         LineAssembler lines = new LineAssembler();
         assertTrue(lines.feed(new byte[LineAssembler.MAX_LINE + 10]).isEmpty());
         assertEquals(List.of("ok"), lines.feed("x\nok\n".getBytes(StandardCharsets.UTF_8)));
     }
 
     @Test
-    public void brokenJsonIsIgnored() {
+    public void brokenJsonIsIgnored() throws Exception {
         assertNull(BangleProtocol.parse("GB({\"t\":)"));
         assertNull(BangleProtocol.parse("GB("));
         assertNull(BangleProtocol.parse(""));
     }
 
     @Test
-    public void repliesSurviveAmazfishParser() {
+    public void repliesSurviveAmazfishParser() throws Exception {
         List<byte[]> packets = new ArrayList<>();
         packets.addAll(BangleProtocol.split(BangleProtocol.encode(BangleProtocol.battery(83, true)), 20));
         packets.addAll(BangleProtocol.split(BangleProtocol.encode(BangleProtocol.call(false)), 20));
@@ -73,7 +73,7 @@ public class ProtocolTest {
     }
 
     @Test
-    public void syncRequestsAlwaysEnd() {
+    public void syncRequestsAlwaysEnd() throws Exception {
         assertEquals("end", BangleProtocol.emptySyncReply("actfetch").getString("state"));
         JSONObject tracks = BangleProtocol.emptySyncReply("listRecs");
         assertEquals("actTrk", tracks.getString("t"));
