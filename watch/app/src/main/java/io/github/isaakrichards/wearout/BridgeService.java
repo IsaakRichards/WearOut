@@ -8,6 +8,7 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -85,6 +86,14 @@ public final class BridgeService extends Service implements BleUart.Listener {
         return uart != null && uart.isReady();
     }
 
+    boolean isPairing() {
+        return uart != null && uart.isPairing();
+    }
+
+    void allowPairing() {
+        if (uart != null) uart.allowPairing();
+    }
+
     void send(JSONObject message) {
         if (uart != null) uart.send(BangleProtocol.encode(message));
     }
@@ -105,7 +114,11 @@ public final class BridgeService extends Service implements BleUart.Listener {
         uart = new BleUart(this, this);
         IntentFilter filter = new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED);
         filter.addAction(Intent.ACTION_BATTERY_CHANGED);
-        registerReceiver(systemEvents, filter, RECEIVER_NOT_EXPORTED);
+        filter.addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED);
+        filter.addAction(BluetoothDevice.ACTION_PAIRING_REQUEST);
+        // Bluetooth runs under its own UID, so NOT_EXPORTED would block its broadcasts.
+        // All of these are protected: other apps cannot send them.
+        registerReceiver(systemEvents, filter, RECEIVER_EXPORTED);
         startUart();
     }
 
@@ -179,6 +192,22 @@ public final class BridgeService extends Service implements BleUart.Listener {
                 battery = level;
                 charging = plugged;
                 send(BangleProtocol.battery(battery, charging));
+                return;
+            }
+            if (BluetoothDevice.ACTION_BOND_STATE_CHANGED.equals(intent.getAction())) {
+                BluetoothDevice device = intent.getParcelableExtra(
+                        BluetoothDevice.EXTRA_DEVICE, BluetoothDevice.class);
+                int bond = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.ERROR);
+                BridgeLog.add(context, "Bond " + device + " is now "
+                        + (bond == BluetoothDevice.BOND_BONDED ? "paired"
+                                : bond == BluetoothDevice.BOND_BONDING ? "in progress" : "none")
+                        + ", reason " + intent.getIntExtra("android.bluetooth.device.extra.REASON", -1));
+                if (device != null) uart.onBondState(device, bond);
+                return;
+            }
+            if (BluetoothDevice.ACTION_PAIRING_REQUEST.equals(intent.getAction())) {
+                BridgeLog.add(context, "Watch received a pairing prompt, variant "
+                        + intent.getIntExtra(BluetoothDevice.EXTRA_PAIRING_VARIANT, -1));
                 return;
             }
             int state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR);

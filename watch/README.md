@@ -4,7 +4,7 @@ A Wear OS app that makes the watch speak the Bangle.js protocol, so the stock
 [Amazfish](https://github.com/piggz/harbour-amazfish) app on Sailfish OS can
 use it. No Google companion app, no phone-side changes.
 
-**Status: v0.1, untested on hardware.** The protocol code has unit tests; the
+**Status: v0.1.1, pairing is being tested on hardware.** The protocol code has unit tests; the
 Bluetooth side still has to be proven on a real OnePlus Watch 4.
 
 ## What works in this version
@@ -37,20 +37,27 @@ The last line stops the system from putting the app to sleep.
 1. Turn the watch's Bluetooth on. Open WearOut, tap *Start bridge* and allow
    the permissions. The watch's Bluetooth name becomes `Bangle.js Watch4`
    until you tap *Stop bridge*.
-2. On the phone, pair from inside Amazfish: scan, pick `Bangle.js Watch4`, and
-   accept the pairing prompt on both devices.
-3. The watch should show "Connected to Amazfish". Send a test notification.
+2. On the phone, as root, switch classic Bluetooth off for the pairing. Both
+   sides share one address and BlueZ would otherwise try classic Bluetooth,
+   which the bridge does not use. In `bluetoothctl` (package `bluez5-tools`):
 
-## Known risk: the address
+   ```
+   menu mgmt
+   select 1
+   power off
+   bredr off
+   power on
+   back
+   default-agent
+   ```
 
-The watch advertises under a random address and shows its real one only after
-pairing. Amazfish remembers the address it scanned. If it stops finding the
-watch after a phone reboot, compare these on the phone:
-
-```sh
-bluetoothctl devices
-grep -ri pairedaddress ~/.config
-```
+   `select` takes the number from `hci0`, `hci1` and so on.
+3. Scan in Amazfish so that the watch is found, then tap *Pair phone* on the
+   watch. It accepts a phone for two minutes.
+4. In `bluetoothctl`, run `connect WATCH_ADDRESS` and answer `yes` if asked.
+   `info WATCH_ADDRESS` must show `LE.Bonded: yes`.
+5. Connect from Amazfish. The watch should show "Connected to Amazfish".
+6. Reboot the phone to get classic Bluetooth back.
 
 ## Logs
 

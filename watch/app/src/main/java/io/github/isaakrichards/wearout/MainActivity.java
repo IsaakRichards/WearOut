@@ -27,6 +27,7 @@ public final class MainActivity extends Activity {
     private TextView log;
     private Button toggle;
     private Button battery;
+    private Button pair;
     private View controls;
     private boolean ringing;
 
@@ -42,6 +43,9 @@ public final class MainActivity extends Activity {
 
         status = text(column, 16);
         toggle = button(column, "", v -> toggle());
+        pair = button(column, "Pair phone", v -> {
+            if (BridgeService.instance != null) BridgeService.instance.allowPairing();
+        });
         battery = button(column, "Allow background use", v -> askBatteryExemption());
 
         LinearLayout phone = new LinearLayout(this);
@@ -88,6 +92,8 @@ public final class MainActivity extends Activity {
         status.setText(service == null ? "Bridge is off"
                 : connected ? "Connected to Amazfish" : "Waiting for Amazfish");
         toggle.setText(service == null ? "Start bridge" : "Stop bridge");
+        pair.setVisibility(service != null && !connected ? View.VISIBLE : View.GONE);
+        pair.setText(service != null && service.isPairing() ? "Pairing…" : "Pair phone");
         controls.setVisibility(connected ? View.VISIBLE : View.GONE);
         if (connected) {
             music.setText(service.track.isEmpty() ? "No music"

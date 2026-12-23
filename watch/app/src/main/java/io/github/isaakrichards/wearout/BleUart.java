@@ -20,6 +20,7 @@ import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelUuid;
+import android.os.SystemClock;
 import java.util.ArrayDeque;
 import java.util.UUID;
 
@@ -42,6 +43,7 @@ final class BleUart {
     static final UUID CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
     private static final int MAX_QUEUED_PACKETS = 2000;
     private static final int RETRY_MS = 15_000;
+    static final int PAIRING_WINDOW_MS = 120_000;
 
     private final Context context;
     private final Listener listener;
@@ -53,6 +55,8 @@ final class BleUart {
     private BluetoothGattCharacteristic toPhone;
     private BluetoothLeAdvertiser advertiser;
     private BluetoothDevice phone;
+    private BluetoothDevice newcomer; // connected but not bonded
+    private long pairingUntil;
     private int mtu = 23;
     private boolean sending;
     private boolean running;
@@ -64,6 +68,31 @@ final class BleUart {
 
     boolean isReady() {
         return phone != null;
+    }
+
+    boolean isPairing() {
+        return SystemClock.elapsedRealtime() < pairingUntil;
+    }
+
+    /**
+     * Wear OS may ignore a pairing request from a phone, so the watch asks instead.
+     * Only inside a short window opened by the wearer: a bond we start ourselves
+     * may complete without any prompt here.
+     */
+    void allowPairing() {
+        pairingUntil = SystemClock.elapsedRealtime() + PAIRING_WINDOW_MS;
+        listener.onLog("Pairing allowed for 2 minutes");
+        if (newcomer != null) bond(newcomer);
+    }
+
+    private void bond(BluetoothDevice device) {
+        listener.onLog("Asking " + device.getAddress() + " to pair: " + device.createBond());
+    }
+
+    void onBondState(BluetoothDevice device, int state) {
+        if (state != BluetoothDevice.BOND_BONDED) return;
+        if (device.equals(newcomer)) newcomer = null;
+        pairingUntil = 0;
     }
 
     void start() {
@@ -108,6 +137,8 @@ final class BleUart {
         running = false;
         stopAdvertising();
         setPhone(null);
+        newcomer = null;
+        pairingUntil = 0;
         if (server != null) server.close();
         server = null;
     }
@@ -215,7 +246,15 @@ final class BleUart {
         public void onConnectionStateChange(BluetoothDevice device, int status, int state) {
             main.post(() -> {
                 listener.onLog((state == BluetoothProfile.STATE_CONNECTED ? "Link up " : "Link down ")
-                        + device.getAddress() + " status " + status);
+                        + device.getAddress() + " status " + status + " bond " + device.getBondState());
+                if (state == BluetoothProfile.STATE_CONNECTED) {
+                    if (device.getBondState() == BluetoothDevice.BOND_NONE) {
+                        newcomer = device;
+                        if (isPairing()) bond(device);
+                    }
+                } else if (device.equals(newcomer)) {
+                    newcomer = null;
+                }
                 if (state == BluetoothProfile.STATE_DISCONNECTED && device.equals(phone)) {
                     setPhone(null);
                     mtu = 23;
