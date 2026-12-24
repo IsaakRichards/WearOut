@@ -2,10 +2,15 @@ package main
 
 import (
 	"bufio"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -327,6 +332,7 @@ func TestLink(t *testing.T) {
 	ready, lines := make(chan bool, 5), make(chan string, 5)
 	l := NewLink(dial(t, address))
 	l.OnReady = func() { ready <- true }
+	l.OnGone = func() {}
 	l.OnLine = func(line []byte) { lines <- string(line) }
 	go l.Run()
 
@@ -380,5 +386,109 @@ func TestLink(t *testing.T) {
 	case <-ready:
 	case <-time.After(3 * time.Second):
 		t.Fatal("never reconnected")
+	}
+}
+
+func TestUpdater(t *testing.T) {
+	content := []byte(strings.Repeat("package", 50000))
+	sum := sha256.Sum256(content)
+	digest := "sha256:" + hex.EncodeToString(sum[:])
+	tag := "v0.10.0"
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/latest" {
+			name := "harbour-wearout-" + strings.TrimPrefix(tag, "v") + "-1.aarch64.rpm"
+			json.NewEncoder(w).Encode(map[string]any{"tag_name": tag, "assets": []map[string]any{
+				{"name": "wearout-watch.apk", "size": 1},
+				{"name": name, "size": len(content), "digest": digest, "browser_download_url": server.URL + "/files/" + name},
+			}})
+			return
+		}
+		w.Write(content)
+	}))
+	defer server.Close()
+	u := NewUpdater("0.9.9", filepath.Join(t.TempDir(), "Downloads"))
+	u.latestURL, u.filesURL = server.URL+"/latest", server.URL+"/files/"
+
+	u.Download() // nothing found yet
+	if u.State().Phase != "" {
+		t.Error(u.State())
+	}
+	if v := u.Check(); v != "0.10.0" || u.State().Phase != "available" {
+		t.Fatal(v, u.State())
+	}
+	u.Download()
+	got, err := os.ReadFile(u.State().Path)
+	if u.State().Phase != "ready" || err != nil || string(got) != string(content) {
+		t.Fatal(u.State(), err)
+	}
+
+	digest = "sha256:" + strings.Repeat("0", 64)
+	u.Check()
+	u.Download()
+	if s := u.State(); s.Phase != "failed" || s.Path != "" {
+		t.Error("damaged package accepted: ", s)
+	}
+	if left, _ := filepath.Glob(filepath.Join(u.Dir, ".wearout*")); len(left) != 0 {
+		t.Error("left behind ", left)
+	}
+	tag = "v0.9.9"
+	if u.Check() != "" || u.State().Phase != "current" {
+		t.Error(u.State())
+	}
+}
+
+func TestNewer(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		want bool
+	}{{"0.10.0", "0.9.9", true}, {"0.3.0", "0.3.0", false}, {"1.0.0", "0.9.0", true}, {"0.3.0", "dev", false}, {"x", "0.1.0", false}} {
+		if newer(c.a, c.b) != c.want {
+			t.Error(c)
+		}
+	}
+}
+
+func TestLogFile(t *testing.T) {
+	l := &LogFile{Path: filepath.Join(t.TempDir(), "new/dir/log")}
+	for _, s := range []string{"one\n", "two\n", "three\n"} {
+		l.Write([]byte(s))
+	}
+	if got := l.Tail(2); got != "three\ntwo" {
+		t.Error(got)
+	}
+}
+
+func TestControl(t *testing.T) {
+	address := startBus(t)
+	store := testStore(t)
+	out := &capture{}
+	h := NewHelper(out, dial(t, address), store)
+	c := &Control{helper: h, log: &LogFile{Path: filepath.Join(t.TempDir(), "log")}, updater: NewUpdater("0.3.0", t.TempDir()), system: dial(t, address)}
+	if err := c.Serve(dial(t, address)); err != nil {
+		t.Fatal(err)
+	}
+	h.Ready()
+	h.Handle([]byte(`{"t":"hello","v":"0.3.0"}`))
+	app := dial(t, address).Object(controlName, controlPath)
+	var status string
+	if err := app.Call(controlName+".status", 0).Store(&status); err != nil {
+		t.Fatal(err)
+	}
+	var s struct {
+		Watch        bool
+		WatchVersion string
+		Problems     []string
+	}
+	if json.Unmarshal([]byte(status), &s); !s.Watch || s.WatchVersion != "0.3.0" || len(s.Problems) != 0 {
+		t.Error(status)
+	}
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		h.Handle([]byte(`{"t":"log","text":"watch says"}`))
+	}()
+	var text string
+	if err := app.Call(controlName+".watchLog", 0).Store(&text); err != nil || text != "watch says" {
+		t.Error(text, err)
 	}
 }

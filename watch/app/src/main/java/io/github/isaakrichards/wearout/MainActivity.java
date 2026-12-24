@@ -28,6 +28,8 @@ public final class MainActivity extends Activity {
     private Button toggle;
     private Button battery;
     private Button pair;
+    private Button update;
+    private TextView updateNote;
     private View controls;
     private boolean ringing;
 
@@ -65,6 +67,8 @@ public final class MainActivity extends Activity {
         column.addView(phone, fullWidth());
         controls = phone;
 
+        update = button(column, "", v -> update());
+        updateNote = text(column, 13);
         log = text(column, 11);
         log.setGravity(Gravity.START);
 
@@ -102,8 +106,26 @@ public final class MainActivity extends Activity {
         }
         boolean exempt = getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName());
         battery.setVisibility(exempt ? View.GONE : View.VISIBLE);
+        update.setEnabled(!Updater.busy);
+        update.setText(Updater.available.isEmpty() ? "Check for updates" : "Install " + Updater.available);
+        updateNote.setText(Updater.message.isEmpty() ? "Version " + BuildInfo.version(this) : Updater.message);
         log.setText(BridgeLog.tail(this, 40));
         main.postDelayed(this::refresh, 1000);
+    }
+
+    private void update() {
+        if (Updater.available.isEmpty()) {
+            Updater.check(this);
+        } else if (getPackageManager().canRequestPackageInstalls()) {
+            Updater.install(this);
+        } else {
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName())));
+            } catch (ActivityNotFoundException e) {
+                Updater.message = "Installing is not allowed yet. See the README for the ADB command";
+            }
+        }
     }
 
     private void toggle() {

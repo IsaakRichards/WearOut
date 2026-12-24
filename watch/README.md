@@ -4,7 +4,7 @@ A Wear OS app that makes the watch speak the Bangle.js protocol, so the stock
 [Amazfish](https://github.com/piggz/harbour-amazfish) app on Sailfish OS can
 use it. No Google companion app, no phone-side changes.
 
-**Status: v0.2.0, pairing works on a OnePlus Watch 4 with a Commodore Callback.** The protocol code has unit tests; the
+**Status: v0.3.0, pairing works on a OnePlus Watch 4 with a Commodore Callback.** The protocol code has unit tests; the
 Bluetooth side still has to be proven on a real OnePlus Watch 4.
 
 ## What works in this version
@@ -17,7 +17,7 @@ Bluetooth side still has to be proven on a real OnePlus Watch 4.
 | | Find phone |
 | Contacts and recent chats* | Replies, new texts and drafts* |
 
-\* Needs the helper in [`phone/texts`](../phone/texts). Everything else works
+\* Needs the helper in [the phone app](../phone). Everything else works
 with Amazfish alone.
 
 Weather, fitness data, calendar and alarms are not passed on.
@@ -32,9 +32,12 @@ adb pair WATCH_IP:PAIRING_PORT
 adb connect WATCH_IP:PORT
 adb install -r wearout-watch.apk
 adb shell cmd deviceidle whitelist +io.github.isaakrichards.wearout
+adb shell appops set io.github.isaakrichards.wearout REQUEST_INSTALL_PACKAGES allow
 ```
 
-The last line stops the system from putting the app to sleep.
+The last two lines stop the system from putting the app to sleep and let it
+install its own updates. This is the only installation that needs ADB: later
+ones come from *Check for updates* in the app, over the watch's Wi-Fi.
 
 ## Connect
 
@@ -43,17 +46,10 @@ Do this once. The bond survives a phone reboot.
 1. On the watch, turn Bluetooth on, open WearOut, tap *Start bridge* and allow
    the permissions. The watch's Bluetooth name becomes `Bangle.js Watch4`
    until you tap *Stop bridge*.
-2. **Commodore Callback only:** install `phone/lekick` and its service. Without
-   it, LE links open but carry no data. See the notes in `phone/lekick.c`.
-   As root, after building `lekick`:
-
-   ```sh
-   mkdir -p /usr/local/bin
-   cp lekick /usr/local/bin/
-   cp lekick.service /etc/systemd/system/
-   systemctl daemon-reload
-   systemctl enable --now lekick
-   ```
+2. Install the phone app from the
+   [latest release](https://github.com/IsaakRichards/WearOut/releases/latest).
+   On the Commodore Callback it is needed even for Amazfish: it contains the
+   Bluetooth fix (`phone/lekick.c`) without which LE links carry no data.
 3. On the phone, as root, switch classic Bluetooth off for the pairing. The
    watch uses one address for both kinds, and BlueZ would try classic first.
    In `bluetoothctl` (package `bluez5-tools`):
@@ -84,19 +80,9 @@ pair again, first forget the phone in the watch's Bluetooth settings.
 
 ## Texting
 
-1. Build the helper as described in `phone/texts/README.md`, or take a ready
-   binary, and install it on the phone as root:
-
-   ```sh
-   mkdir -p /usr/local/bin
-   cp wearout-texts /usr/local/bin/
-   chmod +x /usr/local/bin/wearout-texts
-   cp wearout-texts.service /etc/systemd/system/
-   systemctl daemon-reload
-   systemctl enable --now wearout-texts
-   ```
-2. The watch's log should say "Texting ready". If it does not, turn Bluetooth
-   off and on once on the phone, so that it notices the new service.
+With the phone app installed, the watch's log should say "Texting ready". If it
+does not, turn Bluetooth off and on once on the phone, so that it notices the
+new service.
 
 A text only goes out when you tap *Send* with the recipient and words on
 screen. If the phone is out of reach the text stays as a draft and is never
@@ -117,5 +103,5 @@ system killed the app. Message contents are never logged.
 ## Build
 
 `./gradlew assembleDebug` with JDK 17+ and Android SDK 36, or take the APK
-from the *watch* workflow. Builds use the public test key in the repository,
+from the *release* workflow. Builds use the public test key in the repository,
 so replace it before distributing the app.

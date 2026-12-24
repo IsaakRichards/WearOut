@@ -1,0 +1,67 @@
+name: release
+
+# Builds both apps on every push. A tag such as v0.3.0 also publishes them,
+# which is where the built-in updaters look.
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+    paths: ['phone/**', 'watch/**', 'VERSION', '.github/workflows/release.yml']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read the version
+        run: |
+          echo "V=$(cat VERSION)" >> "$GITHUB_ENV"
+          case "$GITHUB_REF" in refs/tags/*) test "$GITHUB_REF_NAME" = "v$(cat VERSION)";; esac
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache-dependency-path: phone/daemon/go.sum
+      - name: Install tools
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq rpm dbus-daemon
+          pip install --quiet --break-system-packages ziglang==0.16.0 || pip install --quiet --break-system-packages ziglang
+          printf '#!/bin/sh\nexec python3 -m ziglang cc -target aarch64-linux-musl "$@"\n' > "$RUNNER_TEMP/cc"
+          chmod +x "$RUNNER_TEMP/cc"
+          mkdir out dist
+      - name: Watch app
+        working-directory: watch
+        run: |
+          ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../dist/wearout-watch.apk
+      - name: Phone daemon
+        working-directory: phone/daemon
+        env:
+          CGO_ENABLED: '1'
+        run: |
+          go vet ./... && go test -count=1 ./...
+          GOOS=linux GOARCH=arm64 CC="$RUNNER_TEMP/cc" go build -trimpath \
+            -ldflags "-s -w -X main.version=$V -linkmode external -extldflags '-static -s'" -o ../../out/wearoutd .
+          "$RUNNER_TEMP/cc" -static -Os -s -o ../../out/lekick ../lekick.c
+          file ../../out/*
+      - name: Phone package
+        run: |
+          rpmbuild -bb --target aarch64 --define "_topdir $PWD/rpmbuild" --define "app_version $V" \
+            --define "src $PWD/phone" --define "built $PWD/out" phone/harbour-wearout.spec
+          cp rpmbuild/RPMS/aarch64/*.rpm dist/
+          rpm -qp --info --requires --scripts --list --verbose dist/*.rpm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wearout
+          path: dist/
+      - name: Publish
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "WearOut $V" --notes-file phone/RELEASE.md --latest

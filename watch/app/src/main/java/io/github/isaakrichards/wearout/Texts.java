@@ -46,6 +46,7 @@ final class Texts {
 
     IntConsumer onReplyable = id -> {};
     IntConsumer onSent = id -> {};
+    Consumer<String> onUpdate = version -> {};
     Consumer<Drafts.Draft> onUnsent = draft -> {};
     Screen screen;
 
@@ -77,7 +78,9 @@ final class Texts {
 
     void setReady(boolean ready) {
         this.ready = ready;
-        if (!ready) {
+        if (ready) {
+            link.test(TextProtocol.hello(BuildInfo.version(context)));
+        } else {
             for (Drafts.Draft d : drafts.all()) {
                 if (d.state.equals(Drafts.SENDING)) unsure(d);
             }
@@ -152,6 +155,13 @@ final class Texts {
                 break;
             case "sent":
                 onResult(message);
+                break;
+            case "log":
+                link.test(TextProtocol.log(BridgeLog.tail(context, 80)));
+                break;
+            case "update":
+                String version = message.optString("v");
+                if (Version.isNewer(version, BuildInfo.version(context))) onUpdate.accept(version);
                 break;
             default:
                 break;

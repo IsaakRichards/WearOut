@@ -50,6 +50,7 @@ public final class BridgeService extends Service implements BleUart.Listener {
     private static final String TAG_UNSENT = "unsent";
     private static final int ID_LINK = 1;
     private static final int ID_CALL = 2;
+    private static final int ID_UPDATE = 3;
 
     /** Set while the service lives. Main thread only. */
     static BridgeService instance;
@@ -124,6 +125,17 @@ public final class BridgeService extends Service implements BleUart.Listener {
         }
     }
 
+    private void showUpdate(String version) {
+        notifications.notify(ID_UPDATE, new Notification.Builder(this, CHANNEL_LINK)
+                .setSmallIcon(R.drawable.ic_watch)
+                .setContentTitle("WearOut " + version + " is available")
+                .setContentText("Open to update")
+                .setContentIntent(PendingIntent.getActivity(this, 0,
+                        new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE))
+                .setAutoCancel(true)
+                .build());
+    }
+
     private void showUnsent(Drafts.Draft draft) {
         PendingIntent open = PendingIntent.getActivity(this, draft.to.hashCode(),
                 ComposeActivity.intent(this, draft.person(), 0),
@@ -155,6 +167,7 @@ public final class BridgeService extends Service implements BleUart.Listener {
         texts.onReplyable = this::addReply;
         texts.onUnsent = this::showUnsent;
         texts.onSent = this::cancelMessage;
+        texts.onUpdate = this::showUpdate;
         IntentFilter filter = new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED);
         filter.addAction(Intent.ACTION_BATTERY_CHANGED);
         filter.addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED);

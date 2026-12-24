@@ -1,4 +1,4 @@
-module github.com/IsaakRichards/WearOut/phone/texts
+module github.com/IsaakRichards/WearOut/phone/daemon
 
 go 1.23
 

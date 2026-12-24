@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"strings"
 	"sync"
@@ -36,6 +37,7 @@ type request struct {
 	Account string `json:"acct"`
 	Text    string `json:"text"`
 	Query   string `json:"q"`
+	Version string `json:"v"`
 }
 
 type result struct {
@@ -74,10 +76,15 @@ type Helper struct {
 	order   []string
 	started []time.Time
 	replies []canReply
+
+	connected    bool
+	watchVersion string
+	lastText     string
+	logs         chan string // the watch's answer to a request for its log
 }
 
 func NewHelper(link sender, session *dbus.Conn, store *Store) *Helper {
-	return &Helper{link: link, session: session, store: store, texts: map[string]*result{},
+	return &Helper{link: link, session: session, store: store, texts: map[string]*result{}, logs: make(chan string, 1),
 		callTimeout: 20 * time.Second, sentTimeout: 40 * time.Second, poll: 500 * time.Millisecond}
 }
 
@@ -96,12 +103,46 @@ func (h *Helper) CanReply(notification uint32, from Person) {
 // Ready repeats recent texts, because Amazfish delivers missed ones after a reconnection.
 func (h *Helper) Ready() {
 	h.mu.Lock()
+	h.connected = true
 	replies := append([]canReply(nil), h.replies...)
 	h.mu.Unlock()
 	for _, c := range replies {
 		if time.Since(c.at) < repliesExpire {
 			h.send(c)
 		}
+	}
+}
+
+func (h *Helper) Gone() {
+	h.mu.Lock()
+	h.connected, h.watchVersion = false, ""
+	h.mu.Unlock()
+}
+
+func (h *Helper) State() (connected bool, watchVersion, lastText string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.connected, h.watchVersion, h.lastText
+}
+
+// OfferUpdate lets the watch tell its wearer. It downloads its own update.
+func (h *Helper) OfferUpdate(version string) {
+	h.send(map[string]string{"t": "update", "v": version})
+}
+
+func (h *Helper) WatchLog(wait time.Duration) string {
+	select {
+	case <-h.logs: // a late answer to an earlier request
+	default:
+	}
+	if err := h.link.Send([]byte(`{"t":"log"}`)); err != nil {
+		return "The watch is not connected"
+	}
+	select {
+	case text := <-h.logs:
+		return text
+	case <-time.After(wait):
+		return "The watch did not answer"
 	}
 }
 
@@ -124,6 +165,15 @@ func (h *Helper) Handle(line []byte) {
 		h.send(answer)
 	case "send":
 		h.text(r)
+	case "hello":
+		h.mu.Lock()
+		h.watchVersion = r.Version
+		h.mu.Unlock()
+	case "log":
+		select {
+		case h.logs <- r.Text:
+		default:
+		}
 	}
 }
 
@@ -159,6 +209,7 @@ func (h *Helper) text(r request) {
 	} else {
 		h.texts[r.ID] = &answer
 	}
+	h.lastText = strings.TrimSpace(time.Now().Format("15:04 ") + answer.State + " " + answer.Why)
 	h.mu.Unlock()
 	h.send(answer)
 }
@@ -189,9 +240,9 @@ func (h *Helper) deliver(r request) (state, why string) {
 	if err != nil {
 		log.Print("Messages app: ", errorName(err))
 		if neverStarted(err) {
-			return failed, "The phone's Messages app didn't accept it"
+			return failed, "The phone's Messages app didn't accept it (" + shortName(err) + ")"
 		}
-		return unknown, "The phone's Messages app didn't answer"
+		return unknown, "The phone's Messages app didn't answer (" + shortName(err) + ")"
 	}
 	if historyErr != nil {
 		log.Print("Reading history: ", historyErr)
@@ -207,7 +258,7 @@ func (h *Helper) deliver(r request) (state, why string) {
 			return sent, ""
 		}
 		if found && status >= statusFirstFailed {
-			return failed, "The network didn't take it"
+			return failed, fmt.Sprintf("The network didn't take it (code %d)", status)
 		}
 	}
 	return passed, ""
@@ -274,4 +325,9 @@ func errorName(err error) string {
 		return e.Name
 	}
 	return err.Error()
+}
+
+func shortName(err error) string {
+	name := errorName(err)
+	return name[strings.LastIndex(name, ".")+1:]
 }

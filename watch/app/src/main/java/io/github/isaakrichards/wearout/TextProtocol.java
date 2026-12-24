@@ -3,7 +3,7 @@ package io.github.isaakrichards.wearout;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** Messages exchanged with phone/texts, the helper that sends texts. */
+/** Messages exchanged with phone/daemon. */
 final class TextProtocol {
     private TextProtocol() {}
 
@@ -13,6 +13,14 @@ final class TextProtocol {
 
     static JSONObject send(String id, String to, String account, String text) {
         return json("t", "send", "id", id, "to", to, "acct", account, "text", text);
+    }
+
+    static JSONObject hello(String version) {
+        return json("t", "hello", "v", version);
+    }
+
+    static JSONObject log(String text) {
+        return json("t", "log", "text", text);
     }
 
     /** The digits of a typed phone number, or null if it is not one. */

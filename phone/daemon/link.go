@@ -32,6 +32,7 @@ type objects map[dbus.ObjectPath]map[string]map[string]dbus.Variant
 // Link is the connection to the watch app, one JSON message per line.
 type Link struct {
 	OnReady func()
+	OnGone  func()
 	OnLine  func(line []byte)
 
 	bus    *dbus.Conn
@@ -132,6 +133,7 @@ func (l *Link) drop(device dbus.ObjectPath) {
 	if device == l.device && device != "" {
 		l.device, l.incoming, l.outgoing = "", "", ""
 		log.Print("Watch disconnected")
+		go l.OnGone()
 	}
 }
 

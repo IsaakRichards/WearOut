@@ -1,6 +1,6 @@
 [Unit]
-Description=Send texts from the WearOut watch app
-After=bluetooth.service
+Description=WearOut link to the watch
+After=bluetooth.service wearout-lekick.service
 
 [Service]
 User=defaultuser
@@ -8,7 +8,7 @@ User=defaultuser
 Group=privileged
 Environment=HOME=/home/defaultuser
 Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/100000/dbus/user_bus_socket
-ExecStart=/usr/local/bin/wearout-texts
+ExecStart=/usr/libexec/harbour-wearout/wearoutd
 # The session bus appears only after the phone is unlocked.
 Restart=always
 RestartSec=5

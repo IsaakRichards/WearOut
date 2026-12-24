@@ -1,5 +1,8 @@
 plugins { id 'com.android.application' }
 
+def version = rootProject.file('../VERSION').text.trim()
+def (major, minor, patch) = version.tokenize('.')*.toInteger()
+
 android {
     namespace 'io.github.isaakrichards.wearout'
     compileSdk 36
@@ -7,8 +10,8 @@ android {
         applicationId 'io.github.isaakrichards.wearout'
         minSdk 33
         targetSdk 36
-        versionCode 4
-        versionName '0.2.0'
+        versionCode major * 10000 + minor * 100 + patch
+        versionName version
     }
     signingConfigs {
         // Public test key, so every build can be installed over the last one.

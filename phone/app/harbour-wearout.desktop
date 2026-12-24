@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=WearOut
+Comment=Texts, calls and more on your watch
+Icon=harbour-wearout
+Exec=sailfish-qml harbour-wearout
+X-Nemo-Application-Type=silica-qt5
+
+[X-Sailjail]
+# The app opens the update package with Sailfish's own installer.
+Sandboxing=Disabled

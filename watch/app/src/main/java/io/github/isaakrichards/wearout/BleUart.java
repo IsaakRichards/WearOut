@@ -68,7 +68,7 @@ final class BleUart {
     /** Nordic UART, as used by Bangle.js. */
     final Channel amazfish = new Channel("6e400001-b5a3-f393-e0a9-e50e24dcca9e",
             "6e400002-b5a3-f393-e0a9-e50e24dcca9e", "6e400003-b5a3-f393-e0a9-e50e24dcca9e");
-    /** Must match phone/texts/link.go. */
+    /** Must match phone/daemon/link.go. */
     final Channel texts = new Channel("8d53f001-6c1e-4b7a-9d0a-5745415254f5",
             "8d53f002-6c1e-4b7a-9d0a-5745415254f5", "8d53f003-6c1e-4b7a-9d0a-5745415254f5");
     private final Channel[] channels = {amazfish, texts};
