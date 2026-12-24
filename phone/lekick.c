@@ -4,9 +4,11 @@
  * After an LE link comes up, Linux asks the controller for the peer's feature
  * list and holds back all traffic until the answer arrives. With the OnePlus
  * Watch 4, the Callback's controller accepts that request but never answers.
- * Asking again does not help. The likely cause is that the answer is missing
- * from the controller's LE event mask, so this program enables every LE event
- * up to Bluetooth 5.0, and does so again whenever a link gets stuck.
+ * Asking again does not help: the answer is missing from the controller's LE
+ * event mask. Linux enables it only if the controller lists the request as
+ * supported, yet sends the request regardless. This program enables every LE
+ * event up to Bluetooth 5.0, and does so again whenever a link gets stuck.
+ * Confirmed on Sailfish OS 5.3.0.27, kernel 6.6.89.
  *
  * Run as root:  ./lekick hci1
  * Build:        zig cc -target aarch64-linux-musl -static -Os -o lekick lekick.c

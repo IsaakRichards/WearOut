@@ -1,0 +1,12 @@
+[Unit]
+Description=Enable missing Bluetooth LE events
+After=bluetooth.service
+
+[Service]
+ExecStart=/usr/local/bin/lekick hci1
+# hci1 appears late at boot and vanishes with a Bluetooth restart.
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
