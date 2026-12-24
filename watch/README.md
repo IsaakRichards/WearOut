@@ -4,7 +4,7 @@ A Wear OS app that makes the watch speak the Bangle.js protocol, so the stock
 [Amazfish](https://github.com/piggz/harbour-amazfish) app on Sailfish OS can
 use it. No Google companion app, no phone-side changes.
 
-**Status: v0.1.1, pairing works on a OnePlus Watch 4 with a Commodore Callback.** The protocol code has unit tests; the
+**Status: v0.1.2, pairing works on a OnePlus Watch 4 with a Commodore Callback.** The protocol code has unit tests; the
 Bluetooth side still has to be proven on a real OnePlus Watch 4.
 
 ## What works in this version
@@ -34,14 +34,25 @@ The last line stops the system from putting the app to sleep.
 
 ## Connect
 
-1. Turn the watch's Bluetooth on. Open WearOut, tap *Start bridge* and allow
+Do this once. The bond survives a phone reboot.
+
+1. On the watch, turn Bluetooth on, open WearOut, tap *Start bridge* and allow
    the permissions. The watch's Bluetooth name becomes `Bangle.js Watch4`
    until you tap *Stop bridge*.
-   On the Commodore Callback, first run `phone/lekick` as root (see the notes
-   in `phone/lekick.c`). Without it, LE links open but carry no data.
-2. On the phone, as root, switch classic Bluetooth off for the pairing. Both
-   sides share one address and BlueZ would otherwise try classic Bluetooth,
-   which the bridge does not use. In `bluetoothctl` (package `bluez5-tools`):
+2. **Commodore Callback only:** install `phone/lekick` and its service. Without
+   it, LE links open but carry no data. See the notes in `phone/lekick.c`.
+   As root, after building `lekick`:
+
+   ```sh
+   mkdir -p /usr/local/bin
+   cp lekick /usr/local/bin/
+   cp lekick.service /etc/systemd/system/
+   systemctl daemon-reload
+   systemctl enable --now lekick
+   ```
+3. On the phone, as root, switch classic Bluetooth off for the pairing. The
+   watch uses one address for both kinds, and BlueZ would try classic first.
+   In `bluetoothctl` (package `bluez5-tools`):
 
    ```
    menu mgmt
@@ -53,13 +64,19 @@ The last line stops the system from putting the app to sleep.
    default-agent
    ```
 
-   `select` takes the number from `hci0`, `hci1` and so on.
-3. Scan in Amazfish so that the watch is found, then tap *Pair phone* on the
-   watch. It accepts a phone for two minutes.
-4. In `bluetoothctl`, run `connect WATCH_ADDRESS` and answer `yes` if asked.
-   `info WATCH_ADDRESS` must show `LE.Bonded: yes`.
-5. Connect from Amazfish. The watch should show "Connected to Amazfish".
+   `select` takes the number from `hci0`, `hci1` and so on. Leave it open.
+4. In Amazfish choose *Pair with watch* and scan. When the watch appears, tap
+   *Pair phone* on the watch, then tap the watch in Amazfish. Answer `yes` in
+   `bluetoothctl` and accept on the watch if asked.
+5. Check that the bond was saved. This must list `[PeripheralLongTermKey]`:
+
+   ```sh
+   grep '^\[' /var/lib/bluetooth/*/WATCH_ADDRESS/info
+   ```
 6. Reboot the phone to get classic Bluetooth back.
+
+Afterwards use *connect* in Amazfish. *Pair with watch* deletes the bond. To
+pair again, first forget the phone in the watch's Bluetooth settings.
 
 ## Logs
 

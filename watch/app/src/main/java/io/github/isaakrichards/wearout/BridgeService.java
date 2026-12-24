@@ -6,6 +6,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.Person;
 import android.app.Service;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
@@ -277,19 +278,29 @@ public final class BridgeService extends Service implements BleUart.Listener {
     }
 
     private void showMessage(JSONObject message) {
-        String title = message.optString("title");
-        String sender = message.optString("sender");
+        String app = message.optString("sender");
+        String title = message.optString("title"); // for a text, the contact's name or number
         String body = message.optString("body");
-        notifications.notify(TAG_MESSAGE, message.optInt("id"),
-                new Notification.Builder(this, CHANNEL_MESSAGES)
-                        .setSmallIcon(R.drawable.ic_watch)
-                        .setContentTitle(title.isEmpty() ? sender : title)
-                        .setContentText(body)
-                        .setSubText(sender)
-                        .setStyle(new Notification.BigTextStyle().bigText(body))
-                        .setCategory(Notification.CATEGORY_MESSAGE)
-                        .setAutoCancel(true)
-                        .build());
+        // Lengths only: enough to tell a missing name from one the watch does not show.
+        BridgeLog.add(this, "Notification from " + app + ": title " + title.length()
+                + " characters, body " + body.length());
+
+        String from = title.isEmpty() ? app : title;
+        Notification.Builder builder = new Notification.Builder(this, CHANNEL_MESSAGES)
+                .setSmallIcon(R.drawable.ic_watch)
+                .setContentTitle(from)
+                .setContentText(body)
+                .setSubText(app)
+                .setCategory(Notification.CATEGORY_MESSAGE)
+                .setAutoCancel(true);
+        if (!from.isEmpty() && !body.isEmpty()) {
+            // Wear OS shows the sender of a message, but may leave out a plain title.
+            Person sender = new Person.Builder().setName(from).build();
+            Person wearer = new Person.Builder().setName("Me").build();
+            builder.setStyle(new Notification.MessagingStyle(wearer)
+                    .addMessage(body, System.currentTimeMillis(), sender));
+        }
+        notifications.notify(TAG_MESSAGE, message.optInt("id"), builder.build());
     }
 
     private void showCall(JSONObject message) {
