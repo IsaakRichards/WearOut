@@ -25,6 +25,9 @@
             </intent-filter>
         </activity>
 
+        <activity android:name=".PeopleActivity" android:exported="false" android:label="Messages" />
+        <activity android:name=".ComposeActivity" android:exported="false" android:label="Text message" />
+
         <service android:name=".BridgeService" android:exported="false"
             android:foregroundServiceType="connectedDevice" />
 

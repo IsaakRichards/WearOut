@@ -1,0 +1,25 @@
+name: texts
+
+on:
+  push:
+    paths: ['phone/texts/**', '.github/workflows/texts.yml']
+  pull_request:
+    paths: ['phone/texts/**', '.github/workflows/texts.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: phone/texts
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache-dependency-path: phone/texts/go.sum
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...

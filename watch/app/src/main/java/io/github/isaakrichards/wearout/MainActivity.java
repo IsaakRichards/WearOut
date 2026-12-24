@@ -43,6 +43,7 @@ public final class MainActivity extends Activity {
 
         status = text(column, 16);
         toggle = button(column, "", v -> toggle());
+        button(column, "Messages", v -> startActivity(new Intent(this, PeopleActivity.class)));
         pair = button(column, "Pair phone", v -> {
             if (BridgeService.instance != null) BridgeService.instance.allowPairing();
         });

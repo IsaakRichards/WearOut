@@ -23,6 +23,10 @@ import android.os.BatteryManager;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.service.notification.StatusBarNotification;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import org.json.JSONObject;
 
 /** Keeps the link alive and turns Amazfish messages into watch notifications. */
@@ -43,6 +47,7 @@ public final class BridgeService extends Service implements BleUart.Listener {
     private static final String CHANNEL_MESSAGES = "messages";
     private static final String CHANNEL_CALLS = "calls";
     private static final String TAG_MESSAGE = "message";
+    private static final String TAG_UNSENT = "unsent";
     private static final int ID_LINK = 1;
     private static final int ID_CALL = 2;
 
@@ -54,8 +59,12 @@ public final class BridgeService extends Service implements BleUart.Listener {
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private NotificationManager notifications;
+    Texts texts;
     private BleUart uart;
     private int battery = -1;
+    /** Recent notifications, so that a Reply button can be added when the helper names the sender. */
+    private final Map<Integer, JSONObject> shown = new LinkedHashMap<>();
+    private final Map<Integer, Long> arrivals = new HashMap<>();
     private boolean charging;
 
     static SharedPreferences prefs(Context context) {
@@ -84,7 +93,7 @@ public final class BridgeService extends Service implements BleUart.Listener {
     }
 
     boolean isConnected() {
-        return uart != null && uart.isReady();
+        return uart != null && uart.isReady(uart.amazfish);
     }
 
     boolean isPairing() {
@@ -96,7 +105,36 @@ public final class BridgeService extends Service implements BleUart.Listener {
     }
 
     void send(JSONObject message) {
-        if (uart != null) uart.send(BangleProtocol.encode(message));
+        if (uart != null) uart.send(uart.amazfish, BangleProtocol.encode(message));
+    }
+
+    void cancelMessage(int id) {
+        notifications.cancel(TAG_MESSAGE, id);
+    }
+
+    /** The helper has told us who sent this notification. */
+    private void addReply(int id) {
+        JSONObject message = shown.get(id);
+        if (message == null) return; // it has not arrived yet
+        for (StatusBarNotification active : notifications.getActiveNotifications()) {
+            if (TAG_MESSAGE.equals(active.getTag()) && active.getId() == id) {
+                postMessage(message);
+                return;
+            }
+        }
+    }
+
+    private void showUnsent(Drafts.Draft draft) {
+        PendingIntent open = PendingIntent.getActivity(this, draft.to.hashCode(),
+                ComposeActivity.intent(this, draft.person(), 0),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        notifications.notify(TAG_UNSENT, draft.to.hashCode(), new Notification.Builder(this, CHANNEL_MESSAGES)
+                .setSmallIcon(R.drawable.ic_watch)
+                .setContentTitle("Text to " + draft.name)
+                .setContentText(draft.why)
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .build());
     }
 
     @Override
@@ -113,6 +151,10 @@ public final class BridgeService extends Service implements BleUart.Listener {
         startForeground(ID_LINK, linkNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
 
         uart = new BleUart(this, this);
+        texts = new Texts(this, message -> uart.send(uart.texts, BangleProtocol.encode(message)));
+        texts.onReplyable = this::addReply;
+        texts.onUnsent = this::showUnsent;
+        texts.onSent = this::cancelMessage;
         IntentFilter filter = new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED);
         filter.addAction(Intent.ACTION_BATTERY_CHANGED);
         filter.addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED);
@@ -140,7 +182,9 @@ public final class BridgeService extends Service implements BleUart.Listener {
         if (uart != null) {
             unregisterReceiver(systemEvents);
             uart.stop();
+            texts.close();
             notifications.cancel(ID_CALL);
+            notifications.cancel(ID_LINK); // stopping the link has just updated it
             if (!isEnabled(this)) restoreName();
         }
         instance = null;
@@ -224,7 +268,12 @@ public final class BridgeService extends Service implements BleUart.Listener {
     };
 
     @Override
-    public void onReady(boolean ready) {
+    public void onReady(BleUart.Channel channel, boolean ready) {
+        if (channel == uart.texts) {
+            BridgeLog.add(this, ready ? "Texting ready" : "Texting unavailable");
+            texts.setReady(ready);
+            return;
+        }
         BridgeLog.add(this, ready ? "Amazfish connected" : "Amazfish disconnected");
         if (ready) {
             send(BangleProtocol.version("WearOut " + BuildInfo.version(this)));
@@ -243,7 +292,11 @@ public final class BridgeService extends Service implements BleUart.Listener {
     }
 
     @Override
-    public void onLine(String line) {
+    public void onLine(BleUart.Channel channel, String line) {
+        if (channel == uart.texts) {
+            texts.onLine(line);
+            return;
+        }
         JSONObject message = BangleProtocol.parse(line);
         if (message == null) return; // JavaScript meant for a real Bangle.js, such as setTime()
         String type = message.optString("t");
@@ -258,7 +311,7 @@ public final class BridgeService extends Service implements BleUart.Listener {
                 showMessage(message);
                 break;
             case "notify-":
-                notifications.cancel(TAG_MESSAGE, message.optInt("id"));
+                cancelMessage(message.optInt("id"));
                 break;
             case "call":
                 if ("incoming".equals(message.optString("cmd"))) showCall(message);
@@ -285,22 +338,47 @@ public final class BridgeService extends Service implements BleUart.Listener {
         BridgeLog.add(this, "Notification from " + app + ": title " + title.length()
                 + " characters, body " + body.length());
 
+        int id = message.optInt("id");
+        shown.remove(id); // so that it counts as the newest
+        shown.put(id, message);
+        if (shown.size() > 30) shown.remove(shown.keySet().iterator().next());
+        arrivals.put(id, System.currentTimeMillis());
+        arrivals.keySet().retainAll(shown.keySet());
+        postMessage(message);
+    }
+
+    private void postMessage(JSONObject message) {
+        int id = message.optInt("id");
+        String app = message.optString("sender");
+        String title = message.optString("title");
+        String body = message.optString("body");
+        long when = arrivals.getOrDefault(id, System.currentTimeMillis());
         String from = title.isEmpty() ? app : title;
+        Texts.Person replyable = texts.replyable(id);
         Notification.Builder builder = new Notification.Builder(this, CHANNEL_MESSAGES)
                 .setSmallIcon(R.drawable.ic_watch)
                 .setContentTitle(from)
                 .setContentText(body)
                 .setSubText(app)
                 .setCategory(Notification.CATEGORY_MESSAGE)
+                .setWhen(when)
+                .setOnlyAlertOnce(replyable != null) // adding Reply must not buzz again
                 .setAutoCancel(true);
+        if (replyable != null) {
+            PendingIntent reply = PendingIntent.getActivity(this, id,
+                    ComposeActivity.intent(this, replyable, id),
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            builder.addAction(new Notification.Action.Builder(
+                    Icon.createWithResource(this, R.drawable.ic_watch), "Reply", reply).build());
+        }
         if (!from.isEmpty() && !body.isEmpty()) {
             // Wear OS shows the sender of a message, but may leave out a plain title.
             Person sender = new Person.Builder().setName(from).build();
             Person wearer = new Person.Builder().setName("Me").build();
             builder.setStyle(new Notification.MessagingStyle(wearer)
-                    .addMessage(body, System.currentTimeMillis(), sender));
+                    .addMessage(body, when, sender));
         }
-        notifications.notify(TAG_MESSAGE, message.optInt("id"), builder.build());
+        notifications.notify(TAG_MESSAGE, id, builder.build());
     }
 
     private void showCall(JSONObject message) {
