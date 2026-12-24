@@ -27,8 +27,9 @@ Logs hold no names, numbers or message text.
 
 ## Releasing
 
-Raise `VERSION`, commit, and push a tag with the same number, such as `v0.3.0`.
-The *release* workflow builds, tests and publishes both apps. The updaters check
+Raise `VERSION`, commit, and publish a release on GitHub whose tag has the same
+number, such as `v0.3.0`. The *release* workflow then builds and tests both apps
+and adds them to it, which takes a few minutes. The updaters check
 each download against the SHA-256 that GitHub lists for it.
 
 The watch app is signed with the public test key in this repository, so do not
